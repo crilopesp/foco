@@ -83,13 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        Publishers.CombineLatest(state.$dimMode, state.$theme)
-            .sink { [weak self] dimMode, theme in
+        state.$dimMode
+            .sink { [weak self] dimMode in
                 guard let self else { return }
                 self.overlay.update(
                     anchorWindowNumber: self.lastSnapshot?.anchorWindowNumber,
-                    mode: dimMode,
-                    theme: theme
+                    mode: dimMode
                 )
             }
             .store(in: &cancellables)
@@ -139,7 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.update(
             anchorWindowNumber: snapshot.anchorWindowNumber,
             mode: state.dimMode,
-            theme: state.theme,
             forceReorder: !snapshot.isBackdropInPlace || force
         )
     }

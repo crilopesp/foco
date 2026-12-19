@@ -42,25 +42,12 @@ struct MenuBarView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Intensidad")
+                Text("Desenfoque")
                     .font(.subheadline.weight(.medium))
 
-                Picker("Intensidad", selection: $state.dimMode) {
+                Picker("Desenfoque", selection: $state.dimMode) {
                     ForEach(DimMode.allCases) { mode in
                         Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Apariencia")
-                    .font(.subheadline.weight(.medium))
-
-                Picker("Apariencia", selection: $state.theme) {
-                    ForEach(BackdropTheme.allCases) { theme in
-                        Text(theme.title).tag(theme)
                     }
                 }
                 .pickerStyle(.segmented)

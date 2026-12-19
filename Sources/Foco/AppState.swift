@@ -16,64 +16,12 @@ enum DimMode: String, CaseIterable, Identifiable {
         }
     }
 
-    var usesBlur: Bool {
+    /// Pure Gaussian blur radius applied via CABackdropLayer (no light/dark tint).
+    var blurRadius: Double {
         switch self {
-        case .suave, .medio: return true
-        case .opaco: return false
-        }
-    }
-
-    var material: NSVisualEffectView.Material {
-        switch self {
-        case .suave: return .underWindowBackground
-        case .medio: return .sidebar
-        case .opaco: return .windowBackground
-        }
-    }
-
-    func tintColor(isDark: Bool) -> NSColor {
-        let base: NSColor = isDark ? .black : .white
-        switch self {
-        case .suave:
-            return base.withAlphaComponent(isDark ? 0.08 : 0.06)
-        case .medio:
-            return base.withAlphaComponent(isDark ? 0.42 : 0.30)
-        case .opaco:
-            return base.withAlphaComponent(1.0)
-        }
-    }
-}
-
-enum BackdropTheme: String, CaseIterable, Identifiable {
-    case sistema
-    case claro
-    case oscuro
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .sistema: return "Sistema"
-        case .claro: return "Claro"
-        case .oscuro: return "Oscuro"
-        }
-    }
-
-    var nsAppearance: NSAppearance? {
-        switch self {
-        case .sistema: return nil
-        case .claro: return NSAppearance(named: .aqua)
-        case .oscuro: return NSAppearance(named: .darkAqua)
-        }
-    }
-
-    func resolvesToDark() -> Bool {
-        switch self {
-        case .claro: return false
-        case .oscuro: return true
-        case .sistema:
-            let best = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
-            return best == .darkAqua
+        case .suave: return 6.0
+        case .medio: return 20.0
+        case .opaco: return 48.0
         }
     }
 }
@@ -92,16 +40,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    @Published var theme: BackdropTheme {
-        didSet {
-            UserDefaults.standard.set(theme.rawValue, forKey: Keys.theme)
-        }
-    }
-
     private enum Keys {
         static let isEnabled = "foco.isEnabled"
         static let dimMode = "foco.dimMode"
-        static let theme = "foco.theme"
     }
 
     init() {
@@ -112,12 +53,6 @@ final class AppState: ObservableObject {
             self.dimMode = savedMode
         } else {
             self.dimMode = .medio
-        }
-        if let raw = defaults.string(forKey: Keys.theme),
-           let savedTheme = BackdropTheme(rawValue: raw) {
-            self.theme = savedTheme
-        } else {
-            self.theme = .sistema
         }
     }
 

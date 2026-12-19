@@ -1,19 +1,17 @@
 import AppKit
+import QuartzCore
 
 @MainActor
 final class OverlayController {
     private struct Backdrop {
         let window: NSWindow
-        let blurView: NSVisualEffectView
-        let tintView: NSView
+        let backdropLayer: CALayer?
     }
 
     private var backdrops: [CGDirectDisplayID: Backdrop] = [:]
     private var screenObserver: NSObjectProtocol?
-    private var themeObserver: NSObjectProtocol?
     private var isVisible = false
     private var currentMode: DimMode = .medio
-    private var currentTheme: BackdropTheme = .sistema
     private var currentAnchorWindowNumber: Int?
 
     init() {
@@ -26,30 +24,18 @@ final class OverlayController {
                 self?.rebuildScreensIfNeeded()
             }
         }
-        themeObserver = DistributedNotificationCenter.default().addObserver(
-            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.applyMode()
-            }
-        }
     }
 
     deinit {
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
-        if let themeObserver {
-            DistributedNotificationCenter.default().removeObserver(themeObserver)
-        }
     }
 
     func show() {
         ensureBackdropsExist()
         isVisible = true
-        applyMode()
+        applyBlur()
         orderBackdrops()
 
         NSAnimationContext.runAnimationGroup { context in
@@ -86,19 +72,18 @@ final class OverlayController {
         Set(backdrops.values.map { $0.window.windowNumber })
     }
 
-    func update(anchorWindowNumber: Int?, mode: DimMode, theme: BackdropTheme, forceReorder: Bool = false) {
-        let appearanceChanged = mode != currentMode || theme != currentTheme
+    func update(anchorWindowNumber: Int?, mode: DimMode, forceReorder: Bool = false) {
+        let modeChanged = mode != currentMode
         let anchorChanged = anchorWindowNumber != currentAnchorWindowNumber
 
         currentMode = mode
-        currentTheme = theme
         currentAnchorWindowNumber = anchorWindowNumber
 
         guard isVisible else { return }
         ensureBackdropsExist()
 
-        if appearanceChanged {
-            applyMode()
+        if modeChanged {
+            applyBlur()
         }
         if anchorChanged || forceReorder {
             orderBackdrops()
@@ -110,20 +95,27 @@ final class OverlayController {
         return screen.frame
     }
 
-    private func applyMode() {
-        let appearance = currentTheme.nsAppearance
-        let isDark = currentTheme.resolvesToDark()
-        let tintColor = currentMode.tintColor(isDark: isDark).cgColor
-        let usesBlur = currentMode.usesBlur
-        let material = currentMode.material
-
-        for backdrop in backdrops.values {
-            backdrop.blurView.appearance = appearance
-            backdrop.blurView.material = material
-            backdrop.blurView.alphaValue = usesBlur ? 1.0 : 0.0
-            backdrop.blurView.isHidden = !usesBlur
-            backdrop.tintView.layer?.backgroundColor = tintColor
+    private func makeGaussianBlurFilter(radius: Double) -> NSObject? {
+        guard let filterClass = NSClassFromString("CAFilter") as? NSObject.Type else {
+            return nil
         }
+        let selector = NSSelectorFromString("filterWithType:")
+        guard let filter = filterClass.perform(selector, with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else {
+            return nil
+        }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        return filter
+    }
+
+    private func applyBlur() {
+        guard let filter = makeGaussianBlurFilter(radius: currentMode.blurRadius) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for backdrop in backdrops.values {
+            backdrop.backdropLayer?.filters = [filter]
+        }
+        CATransaction.commit()
     }
 
     private func orderBackdrops() {
@@ -151,12 +143,10 @@ final class OverlayController {
             guard let id = displayID(for: screen), let backdrop = backdrops[id] else { continue }
             let targetFrame = backdropFrame(for: screen)
             backdrop.window.setFrame(targetFrame, display: true)
-            let bounds = NSRect(origin: .zero, size: targetFrame.size)
-            backdrop.blurView.frame = bounds
-            backdrop.tintView.frame = bounds
+            backdrop.backdropLayer?.frame = CGRect(origin: .zero, size: targetFrame.size)
         }
 
-        applyMode()
+        applyBlur()
         if isVisible {
             orderBackdrops()
         }
@@ -169,9 +159,7 @@ final class OverlayController {
             if let existing = backdrops[id] {
                 if existing.window.frame != targetFrame {
                     existing.window.setFrame(targetFrame, display: true)
-                    let bounds = NSRect(origin: .zero, size: targetFrame.size)
-                    existing.blurView.frame = bounds
-                    existing.tintView.frame = bounds
+                    existing.backdropLayer?.frame = CGRect(origin: .zero, size: targetFrame.size)
                 }
                 continue
             }
@@ -198,28 +186,26 @@ final class OverlayController {
             window.alphaValue = isVisible ? 1.0 : 0.0
 
             let bounds = NSRect(origin: .zero, size: targetFrame.size)
-            let container = NSView(frame: bounds)
-            container.autoresizingMask = [.width, .height]
+            let contentView = NSView(frame: bounds)
+            contentView.autoresizingMask = [.width, .height]
+            contentView.wantsLayer = true
+            contentView.layer?.backgroundColor = NSColor.clear.cgColor
 
-            let blurView = NSVisualEffectView(frame: bounds)
-            blurView.autoresizingMask = [.width, .height]
-            blurView.blendingMode = .behindWindow
-            blurView.state = .active
-            blurView.appearance = currentTheme.nsAppearance
-            blurView.material = currentMode.material
-            blurView.alphaValue = currentMode.usesBlur ? 1.0 : 0.0
-            blurView.isHidden = !currentMode.usesBlur
+            var backdropLayer: CALayer?
+            if let backdropClass = NSClassFromString("CABackdropLayer") as? CALayer.Type {
+                let layer = backdropClass.init()
+                layer.frame = bounds
+                layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                layer.setValue(true, forKey: "windowServerAware")
+                if let filter = makeGaussianBlurFilter(radius: currentMode.blurRadius) {
+                    layer.filters = [filter]
+                }
+                contentView.layer?.addSublayer(layer)
+                backdropLayer = layer
+            }
 
-            let tintView = NSView(frame: bounds)
-            tintView.autoresizingMask = [.width, .height]
-            tintView.wantsLayer = true
-            tintView.layer?.backgroundColor = currentMode.tintColor(isDark: currentTheme.resolvesToDark()).cgColor
-
-            container.addSubview(blurView)
-            container.addSubview(tintView)
-            window.contentView = container
-
-            backdrops[id] = Backdrop(window: window, blurView: blurView, tintView: tintView)
+            window.contentView = contentView
+            backdrops[id] = Backdrop(window: window, backdropLayer: backdropLayer)
         }
     }
 
